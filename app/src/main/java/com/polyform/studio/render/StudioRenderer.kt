@@ -25,6 +25,7 @@ class CaptureRequest(
     val sceneCamera: Pair<FloatArray, Float>?,
     val transparent: Boolean,
     val callback: (Bitmap?) -> Unit,
+    val supersample: Boolean = true,
 )
 
 class StudioRenderer(
@@ -270,7 +271,7 @@ class StudioRenderer(
 
     /** Off-screen render with 2x supersampling where the GPU allows it. */
     private fun capture(snap: RenderSnapshot, r: CaptureRequest) {
-        val ss = if (r.width * 2 <= maxRenderSize && r.height * 2 <= maxRenderSize) 2 else 1
+        val ss = if (r.supersample && r.width * 2 <= maxRenderSize && r.height * 2 <= maxRenderSize) 2 else 1
         val w = (r.width * ss).coerceAtMost(maxRenderSize); val h = (r.height * ss).coerceAtMost(maxRenderSize)
         val fbo = IntArray(1); val rb = IntArray(2)
         glGenFramebuffers(1, fbo, 0); glGenRenderbuffers(2, rb, 0)
@@ -297,7 +298,9 @@ class StudioRenderer(
                 raw.recycle()
                 result = if (ss > 1) Bitmap.createScaledBitmap(flipped, r.width, r.height, true).also { flipped.recycle() } else flipped
             }
+            else android.util.Log.e("Polyform", "Capture framebuffer incomplete ${w}x$h: ${glCheckFramebufferStatus(GL_FRAMEBUFFER)}")
         } catch (t: Throwable) {
+            android.util.Log.e("Polyform", "Capture failed ${w}x$h", t)
             result = null
         } finally {
             glBindFramebuffer(GL_FRAMEBUFFER, 0)
