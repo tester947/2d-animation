@@ -74,8 +74,13 @@ class StudioRenderer(
         glViewport(0, 0, width, height)
     }
 
+    /** What the last drawn frame showed; lets the view detect a missed redraw. */
+    @Volatile var drawnSnapshot: RenderSnapshot? = null; private set
+    @Volatile var drawnCameraKey: Long = 0; private set
+
     override fun onDrawFrame(gl: GL10?) {
         val snap = snapshot()
+        drawnSnapshot = snap; drawnCameraKey = camera.stateKey()
         while (true) { val c = captures.poll() ?: break; capture(snap, c) }
         glBindFramebuffer(GL_FRAMEBUFFER, 0)
         glViewport(0, 0, camera.width, camera.height)
@@ -200,7 +205,7 @@ class StudioRenderer(
         if (outline) {
             val center = Vec3(item.model[12], item.model[13], item.model[14])
             val dist = (center - eye).length()
-            glUniform1f(loc(p, "uOutline"), dist * 0.005f)
+            glUniform1f(loc(p, "uOutline"), dist * 0.0028f)
             glUniform4f(loc(p, "uColor"), 1f, 0.55f, 0.12f, 1f)
             glUniform1i(loc(p, "uUnlit"), 1); glUniform1i(loc(p, "uHasTex"), 0)
             g.draw()

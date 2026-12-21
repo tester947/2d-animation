@@ -28,8 +28,23 @@ class StudioGLView(context: Context, val renderer: StudioRenderer, private val i
         setEGLConfigChooser(MsaaConfigChooser())
         preserveEGLContextOnPause = true
         setRenderer(renderer)
-        renderMode = RENDERMODE_CONTINUOUSLY
+        // Draw only when something changes: saves battery and keeps the phone cool.
+        renderMode = RENDERMODE_WHEN_DIRTY
     }
+
+    /** Safety net for on-demand rendering: redraw if the scene or view changed since the last frame. */
+    var currentSnapshot: (() -> RenderSnapshot)? = null
+    var camera: OrbitCamera? = null
+    private val watchdog = object : Runnable {
+        override fun run() {
+            val snap = currentSnapshot?.invoke()
+            val cam = camera
+            if ((snap != null && snap !== renderer.drawnSnapshot) || (cam != null && cam.stateKey() != renderer.drawnCameraKey)) requestRender()
+            postDelayed(this, 250)
+        }
+    }
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); post(watchdog) }
+    override fun onDetachedFromWindow() { removeCallbacks(watchdog); super.onDetachedFromWindow() }
 
     private var downX = 0f; private var downY = 0f; private var lastX = 0f; private var lastY = 0f
     private var downTime = 0L; private var lastTapTime = 0L; private var lastTapX = 0f; private var lastTapY = 0f
@@ -39,6 +54,12 @@ class StudioGLView(context: Context, val renderer: StudioRenderer, private val i
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        handleTouch(e)
+        requestRender()
+        return true
+    }
+
+    private fun handleTouch(e: MotionEvent) {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = e.x; downY = e.y; lastX = e.x; lastY = e.y; downTime = e.eventTime
@@ -86,7 +107,6 @@ class StudioGLView(context: Context, val renderer: StudioRenderer, private val i
             }
             MotionEvent.ACTION_CANCEL -> { if (toolDrag) input.onDragEnd(); toolDrag = false; multi = false }
         }
-        return true
     }
 
     private fun pts(e: MotionEvent, skip: Int) = (0 until e.pointerCount).filter { it != skip }.take(2)

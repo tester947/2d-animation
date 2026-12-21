@@ -57,7 +57,7 @@ void main() {
   vec3 N = uFlat == 1 ? normalize(cross(dFdx(vPos), dFdy(vPos))) : normalize(vNor);
   vec3 V = normalize(uCam - vPos);
   if (dot(N, V) < 0.0) N = -N;
-  vec3 col = brdf(N, V, normalize(uSunDir), base.rgb, uMetal, uRough) * uSunColor * PI;
+  vec3 col = brdf(N, V, normalize(uSunDir), base.rgb, uMetal, uRough) * uSunColor * PI * 0.55;
   for (int i = 0; i < 4; i++) {
     if (i >= uLightCount) break;
     vec3 Lv = uLightPos[i].xyz - vPos; float d = length(Lv); vec3 L = Lv / max(d, 1e-4);
@@ -77,7 +77,7 @@ void main() {
   vec3 F = f0 + (max(vec3(1.0-uRough), f0) - f0) * pow(1.0-NoV, 5.0);
   col += uAmbient * (base.rgb*(1.0-uMetal)*sky + env*F);
   col += base.rgb * uEmission * 4.0;
-  col += uSelected * vec3(1.0, 0.5, 0.12) * pow(1.0-NoV, 2.5) * 0.9;
+  col += uSelected * vec3(1.0, 0.5, 0.12) * pow(1.0-NoV, 4.0) * 0.35;
   col = aces(col * uExposure);
   frag = vec4(pow(col, vec3(1.0/2.2)), 1.0);
 }"""

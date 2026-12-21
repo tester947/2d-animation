@@ -28,7 +28,7 @@ object StudioColors {
     val AxisY = Color(0xFF7BD34F)
     val AxisZ = Color(0xFF4F8DF2)
     val Accent = Brush.linearGradient(listOf(Orange, Color(0xFFFF5E7E), Purple))
-    val Glass = Color(0xE6161922)
+    val Glass = Color(0xF2161922)
 }
 
 private val scheme = darkColorScheme(

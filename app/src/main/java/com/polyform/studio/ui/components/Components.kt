@@ -82,7 +82,6 @@ fun LabeledSlider(
         Slider(
             value = value.coerceIn(range), onValueChange = onChange, onValueChangeFinished = onDone, valueRange = range,
             colors = SliderDefaults.colors(thumbColor = StudioColors.Orange, activeTrackColor = StudioColors.Orange, inactiveTrackColor = StudioColors.Surface3),
-            modifier = Modifier.height(32.dp),
         )
     }
 }

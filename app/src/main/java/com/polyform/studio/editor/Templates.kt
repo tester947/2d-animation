@@ -68,12 +68,12 @@ object Templates {
             TemplateKind.BIKE -> {
                 val c = color ?: 0xFFD7261E.toInt()
                 for ((n, x) in listOf("Rear wheel" to -1f, "Front wheel" to 1f)) {
-                    b.part(n, TORUS, Vec3(x, 0.6f, 0f), Vec3(0.9f, 0.9f, 1.6f), Vec3(90f, 0f, 0f), DARK, roughness = 0.9f, parent = g)
+                    b.part(n, TORUS, Vec3(x, 0.6f, 0f), Vec3(0.9f, 0.9f, 0.9f), Vec3(90f, 0f, 0f), DARK, roughness = 0.9f, parent = g)
                     b.part("$n hub", CYLINDER, Vec3(x, 0.6f, 0f), Vec3(0.35f, 0.18f, 0.35f), Vec3(90f, 0f, 0f), CHROME, 1f, 0.2f, parent = g)
                 }
-                b.part("Frame", CYLINDER, Vec3(-0.15f, 0.9f, 0f), Vec3(0.09f, 1.8f, 0.09f), Vec3(0f, 0f, -70.6f), c, 0.6f, 0.3f, parent = g)
+                b.part("Frame", CYLINDER, Vec3(-0.15f, 0.9f, 0f), Vec3(0.09f, 1.8f, 0.09f), Vec3(0f, 0f, -70.6f), c, 0.3f, 0.35f, parent = g)
                 b.part("Fork", CYLINDER, Vec3(0.85f, 0.9f, 0f), Vec3(0.08f, 0.72f, 0.08f), Vec3(0f, 0f, 26.6f), CHROME, 1f, 0.2f, parent = g)
-                b.part("Fuel tank", CAPSULE, Vec3(0.25f, 1.25f, 0f), Vec3(0.9f, 1.25f, 1.0f), Vec3(0f, 0f, 90f), c, 0.5f, 0.25f, parent = g)
+                b.part("Fuel tank", CAPSULE, Vec3(0.25f, 1.25f, 0f), Vec3(0.9f, 1.25f, 1.0f), Vec3(0f, 0f, 90f), c, 0.25f, 0.25f, parent = g)
                 b.part("Seat", CUBE, Vec3(-0.45f, 1.22f, 0f), Vec3(0.75f, 0.1f, 0.34f), color = DARK, roughness = 0.8f, parent = g)
                 b.part("Engine", CUBE, Vec3(0.05f, 0.72f, 0f), Vec3(0.6f, 0.42f, 0.34f), color = 0xFF55585F.toInt(), metallic = 0.8f, roughness = 0.35f, parent = g)
                 b.part("Exhaust", CYLINDER, Vec3(-0.55f, 0.48f, 0.24f), Vec3(0.1f, 0.95f, 0.1f), Vec3(0f, 0f, 85f), CHROME, 1f, 0.15f, parent = g)

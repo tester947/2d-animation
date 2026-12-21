@@ -241,7 +241,7 @@ private fun Viewport(vm: EditorViewModel) {
         factory = { ctx ->
             val renderer = StudioRenderer(vm.camera) { vm.snapshot }
             vm.renderer = renderer
-            StudioGLView(ctx, renderer, vm).also { view = it }
+            StudioGLView(ctx, renderer, vm).also { v -> view = v; v.currentSnapshot = { vm.snapshot }; v.camera = vm.camera; vm.invalidate = { v.requestRender() } }
         },
         modifier = Modifier.fillMaxSize(),
     )
@@ -251,7 +251,7 @@ private fun Viewport(vm: EditorViewModel) {
             when (e) { Lifecycle.Event.ON_RESUME -> v?.onResume(); Lifecycle.Event.ON_PAUSE -> v?.onPause(); else -> Unit }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(obs); if (vm.renderer === v?.renderer) vm.renderer = null }
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs); if (vm.renderer === v?.renderer) { vm.renderer = null; vm.invalidate = null } }
     }
 }
 

@@ -87,6 +87,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app), ViewportInput, 
 
     @Volatile var snapshot = RenderSnapshot(); private set
     var renderer: StudioRenderer? = null
+    /** Set by the viewport; asks the GL view to draw a frame (rendering is on demand to save battery). */
+    var invalidate: (() -> Unit)? = null
     private var meta: ProjectMeta? = null
     private val undo = ArrayDeque<HistoryEntry>(); private val redo = ArrayDeque<HistoryEntry>()
     private var playJob: Job? = null; private var autosaveJob: Job? = null
@@ -127,7 +129,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app), ViewportInput, 
         _ui.update { it.copy(saving = true) }
         val sceneNow = _scene.value; val meshesNow = HashMap(meshes)
         studio.appScope.launch {
-            val thumb = if (thumbnail) capture(480, 360, includeHelpers = false, sceneCamera = null, transparent = false) else null
+            val thumb = if (thumbnail) kotlinx.coroutines.withTimeoutOrNull(2500) { capture(480, 360, includeHelpers = false, sceneCamera = null, transparent = false) } else null
             runCatching { repo.save(m, sceneNow, meshesNow, thumb) }
                 .onSuccess { meta = it; _ui.update { u -> u.copy(saving = false, dirty = false) }; if (!quiet) toast("Project saved") }
                 .onFailure { _ui.update { u -> u.copy(saving = false) }; toast("Save failed: ${it.message}") }
@@ -214,6 +216,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app), ViewportInput, 
             if (cam == null) _ui.update { it.copy(lookThrough = false) }
         } else camera.override = null
         if (verts != ui.vertexCount || tris != ui.triangleCount) _ui.update { it.copy(vertexCount = verts, triangleCount = tris) }
+        invalidate?.invoke()
     }
 
     private fun stripScale(m: FloatArray): FloatArray {
@@ -250,7 +253,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app), ViewportInput, 
         stopPlayback()
         clearEditSelection(); cursor = null
         _ui.update {
-            it.copy(mode = mode, panel = when (mode) { EditorMode.SCULPT -> Panel.SCULPT; EditorMode.EDIT -> Panel.EDIT; else -> if (it.panel == Panel.SCULPT || it.panel == Panel.EDIT) Panel.NONE else it.panel },
+            it.copy(mode = mode, panel = when (mode) { EditorMode.SCULPT -> Panel.NONE; EditorMode.EDIT -> Panel.EDIT; else -> if (it.panel == Panel.SCULPT || it.panel == Panel.EDIT) Panel.NONE else it.panel },
                 tool = if (mode == EditorMode.EDIT) Tool.SELECT else it.tool)
         }
         rebuild()
@@ -670,6 +673,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app), ViewportInput, 
         val renamed = b.objects.map { if (it.id == g.id) it.copy(name = uniqueName(it.name)) else it }
         commit { it.copy(objects = it.objects + renamed) }
         select(g.id)
+        frameSelected()
         return g.id
     }
 
@@ -981,7 +985,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app), ViewportInput, 
             val mesh = obj.meshId?.let { meshes[it] } ?: return@flatMap emptyList()
             val (mn, mx) = mesh.bounds(); listOf(Mat4.transformPoint(w, mn), Mat4.transformPoint(w, mx))
         }
-        if (pts.isEmpty()) { camera.target = Vec3(0f, 0.5f, 0f); camera.distance = 8f } else frameBox(pts)
+        if (pts.isEmpty()) { camera.target = Vec3(0f, 0.5f, 0f); camera.distance = 8f; invalidate?.invoke() } else frameBox(pts)
     }
 
     private fun frameBox(pts: List<Vec3>) {
@@ -989,6 +993,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app), ViewportInput, 
         var mn = pts[0]; var mx = pts[0]
         for (p in pts) { mn = Vec3(minOf(mn.x, p.x), minOf(mn.y, p.y), minOf(mn.z, p.z)); mx = Vec3(maxOf(mx.x, p.x), maxOf(mx.y, p.y), maxOf(mx.z, p.z)) }
         camera.frame((mn + mx) * 0.5f, (mx - mn).length() * 0.5f)
+        invalidate?.invoke()
         if (_ui.value.lookThrough) { _ui.update { it.copy(lookThrough = false) }; rebuild() }
     }
 
@@ -998,6 +1003,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app), ViewportInput, 
             "right" -> camera.setView(90f, 0f); "left" -> camera.setView(-90f, 0f)
             "top" -> camera.setView(0f, 89f); else -> camera.setView(35f, 25f)
         }
+        invalidate?.invoke()
         if (_ui.value.lookThrough) { _ui.update { it.copy(lookThrough = false) }; rebuild() }
     }
 
@@ -1005,7 +1011,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app), ViewportInput, 
 
     private suspend fun capture(w: Int, h: Int, includeHelpers: Boolean, sceneCamera: Pair<FloatArray, Float>?, transparent: Boolean): Bitmap? {
         val r = renderer ?: return null
-        return suspendCancellableCoroutine { cont -> r.requestCapture(CaptureRequest(w, h, includeHelpers, sceneCamera, transparent) { bmp -> if (cont.isActive) cont.resume(bmp) }) }
+        return suspendCancellableCoroutine { cont -> r.requestCapture(CaptureRequest(w, h, includeHelpers, sceneCamera, transparent) { bmp -> if (cont.isActive) cont.resume(bmp) }); invalidate?.invoke() }
     }
 
     fun render(width: Int, height: Int, transparent: Boolean, useSceneCamera: Boolean) {
@@ -1014,7 +1020,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app), ViewportInput, 
         val sceneCam = if (useSceneCamera && camObj != null) SceneMath.worldMatrices(s, _ui.value.frame.toFloat())[camObj.id]?.let { stripScale(it) to camObj.fov } else null
         _ui.update { it.copy(busy = "Rendering ${width}×$height…") }
         viewModelScope.launch {
-            val bmp = capture(width, height, includeHelpers = false, sceneCamera = sceneCam, transparent = transparent)
+            val bmp = kotlinx.coroutines.withTimeoutOrNull(60_000) { capture(width, height, includeHelpers = false, sceneCamera = sceneCam, transparent = transparent) }
             _ui.update { it.copy(busy = null) }
             if (bmp == null) toast("Render failed on this device") else _renderResult.value = bmp
         }
