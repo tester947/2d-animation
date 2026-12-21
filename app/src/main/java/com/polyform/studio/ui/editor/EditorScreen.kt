@@ -56,7 +56,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun EditorScreen(projectId: String, onBack: () -> Unit, vm: EditorViewModel = viewModel()) {
+fun EditorScreen(projectId: String, onBack: () -> Unit, initialPrompt: String? = null, vm: EditorViewModel = viewModel()) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val scene by vm.scene.collectAsStateWithLifecycle()
     val renderResult by vm.renderResult.collectAsStateWithLifecycle()
@@ -73,6 +73,14 @@ fun EditorScreen(projectId: String, onBack: () -> Unit, vm: EditorViewModel = vi
     var pendingExport by remember { mutableStateOf<ExportFormat?>(null) }
 
     LaunchedEffect(projectId) { vm.open(projectId) }
+    var promptUsed by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(ui.loading) {
+        if (!ui.loading && !promptUsed && !initialPrompt.isNullOrBlank()) {
+            promptUsed = true
+            if (ui.panel != Panel.AI) vm.setPanel(Panel.AI)
+            vm.askAi(initialPrompt)
+        }
+    }
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(it) } }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->

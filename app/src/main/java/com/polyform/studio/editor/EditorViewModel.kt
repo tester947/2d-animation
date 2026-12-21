@@ -7,6 +7,12 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.polyform.studio.StudioApp
+import com.polyform.studio.ai.cartoon.CartoonCompiler
+import com.polyform.studio.ai.cartoon.CartoonEditor
+import com.polyform.studio.ai.cartoon.CartoonLibrary
+import com.polyform.studio.ai.cartoon.CartoonPlanner
+import com.polyform.studio.ai.cartoon.CartoonScene
+import com.polyform.studio.ai.cartoon.CartoonValidator
 import com.polyform.studio.ai.AnimationKind
 import com.polyform.studio.ai.CommandInterpreter
 import com.polyform.studio.ai.MaterialPreset
@@ -98,6 +104,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app), ViewportInput, 
     private val density get() = getApplication<Application>().resources.displayMetrics.density
 
     // ---------------------------------------------------------------- lifecycle
+
+    val currentProjectId: String? get() = meta?.id
 
     fun open(projectId: String) {
         if (meta?.id == projectId) return
@@ -752,7 +760,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app), ViewportInput, 
     }
 
     override fun clearScene() {
-        commit { it.copy(objects = emptyList(), activeCameraId = null) }
+        commit { it.copy(objects = emptyList(), activeCameraId = null, cartoon = null) }
         select(null)
     }
 
@@ -955,9 +963,102 @@ class EditorViewModel(app: Application) : AndroidViewModel(app), ViewportInput, 
 
     fun askAi(text: String) {
         if (text.isBlank()) return
+        val current = _scene.value.cartoon?.let { runCatching { CartoonScene.fromJson(it) }.getOrNull() }
+        if (current != null) {
+            when (val o = runCatching { CartoonEditor.apply(current, text) }.getOrElse { CartoonEditor.Outcome.NotUnderstood }) {
+                is CartoonEditor.Outcome.Changed -> {
+                    val v = CartoonValidator.validate(o.scene)
+                    applyCartoon(v.scene, record = true)
+                    aiSay(text, o.reply + if (v.warnings.isNotEmpty()) "\n(Fixed: ${v.warnings.take(3).joinToString("; ")})" else "\nSay \"make the video\" when you're ready.")
+                    return
+                }
+                is CartoonEditor.Outcome.Export -> { aiSay(text, o.reply); exportCartoonVideo(); return }
+                CartoonEditor.Outcome.NotUnderstood -> Unit
+            }
+        }
+        if (CartoonPlanner.looksLikeCartoon(text)) { makeCartoon(text); return }
         if (com.polyform.studio.ai.StoryDirector.looksLikeStory(text)) { makeStoryVideo(text); return }
+        if (current != null && interpreterWouldIgnore(text)) {
+            aiSay(text, "I can change this cartoon for you. Try \"make the boy walk to the farmer\", \"close up on the boy\", \"make the farmer happy\", \"add a football\", \"the girl says 'Hello!'\", \"make it night\" or \"make the video\".")
+            return
+        }
         val replies = runCatching { interpreter.execute(text) }.getOrElse { listOf("Something went wrong: ${it.message}") }
         _ui.update { it.copy(aiLog = (it.aiLog + AiMessage(true, text) + replies.map { r -> AiMessage(false, r) }).takeLast(60)) }
+    }
+
+    private fun aiSay(user: String?, reply: String) {
+        _ui.update { s -> s.copy(aiLog = (s.aiLog + listOfNotNull(user?.let { AiMessage(true, it) }) + AiMessage(false, reply)).takeLast(60)) }
+    }
+
+    private fun interpreterWouldIgnore(text: String): Boolean {
+        val t = text.lowercase()
+        return !Regex("\\b(add|create|make|build|move|rotate|scale|paint|color|colour|delete|remove|duplicate|spin|light|sun|camera|bigger|smaller)\\b").containsMatchIn(t)
+    }
+
+    /** Builds 3D objects and baked animation from a scene plan and makes it the current scene. */
+    private fun applyCartoon(spec: CartoonScene, record: Boolean, lineFrames: Map<String, Int> = emptyMap()): CartoonCompiler.Result {
+        val r = CartoonCompiler.compile(spec, lineFrames)
+        stopPlayback()
+        if (_ui.value.mode != EditorMode.OBJECT) setMode(EditorMode.OBJECT)
+        if (record) pushUndo() else _ui.update { it.copy(dirty = true) }
+        meshes.clear(); meshes.putAll(r.meshes)
+        _scene.value = Scene(objects = r.objects, environment = r.environment, animation = r.animation, activeCameraId = r.cameraId, cartoon = spec.toJson())
+        clearEditSelection()
+        _ui.update { it.copy(selectedId = null, frame = 0, lookThrough = true) }
+        rebuild()
+        return r
+    }
+
+    /** Prompt to cartoon: plan, validate, build, then render the MP4 with voices. */
+    fun makeCartoon(text: String, export: Boolean = true) {
+        val planned = runCatching { CartoonPlanner.plan(text) }.getOrElse { aiSay(text, "I couldn't plan that scene: ${it.message}"); return }
+        val v = CartoonValidator.validate(planned.scene)
+        val spec = v.scene
+        runCatching { applyCartoon(spec, record = true) }.onFailure { aiSay(text, "I couldn't build that scene: ${it.message}"); return }
+        if (_ui.value.projectName.startsWith("Untitled")) renameProject(spec.projectName)
+        val env = CartoonLibrary.environment(spec.assets.environment)!!.info.name.lowercase()
+        val n = spec.assets.characters.size
+        val reply = buildString {
+            append("I found ${if (n == 1) "one character" else "$n characters"} and created a $env scene.\n")
+            spec.assets.characters.forEach { append("• ${CartoonLibrary.character(it)!!.name}: $it\n") }
+            spec.assets.objects.forEach { append("• ${CartoonLibrary.obj(it)!!.info.name}: $it\n") }
+            append("• Background: ${spec.assets.environment}\n")
+            val lines = spec.timeline.sumOf { it.dialogue.size }
+            append("• ${spec.timeline.size} shot${if (spec.timeline.size == 1) "" else "s"}, ${spec.settings.duration} seconds, $lines spoken line${if (lines == 1) "" else "s"}\n")
+            planned.notes.forEach { append("$it\n") }
+            val names = spec.assets.characters.mapNotNull { CartoonLibrary.character(it)?.name?.lowercase() }
+            val a = names.first(); val b = names.getOrElse(1) { "camera" }
+            val hint = if (names.size > 1) "\"make the $b walk to the $a\" or \"close up on the $b\"" else "\"make the $a dance\" or \"add a girl\""
+            if (export) append("Making the video with voices now. Afterwards you can say things like $hint.")
+            else append("Say \"make the video\" when you're ready.")
+        }
+        aiSay(text, reply)
+        if (export) exportCartoonVideo()
+    }
+
+    /** Records the dialogue with offline TTS, re-times lip sync to the real audio, then renders the MP4 with sound. */
+    fun exportCartoonVideo() {
+        val spec = _scene.value.cartoon?.let { runCatching { CartoonScene.fromJson(it) }.getOrNull() } ?: return exportVideo(1280, 720, true, false, 0)
+        if (videoJob?.isActive == true) return
+        viewModelScope.launch {
+            _ui.update { it.copy(busy = "Recording voices…") }
+            val requests = spec.timeline.flatMap { sh ->
+                sh.dialogue.mapIndexed { i, l ->
+                    val def = CartoonLibrary.character(l.character)
+                    com.polyform.studio.io.DialogueVoice.Request(CartoonCompiler.lineKey(sh.id, i), l.text, l.language, def?.voicePitch ?: 1f, def?.voiceRate ?: 1f)
+                }
+            }
+            val voices = runCatching { withContext(Dispatchers.Default) { com.polyform.studio.io.DialogueVoice(getApplication()).synthesize(requests) } }.getOrNull()
+            val fps = spec.settings.fps
+            val lineFrames = voices.orEmpty().mapValues { (_, pcm) -> kotlin.math.ceil(pcm.size.toDouble() / com.polyform.studio.io.DialogueVoice.RATE * fps).toInt() }
+            val r = applyCartoon(spec, record = false, lineFrames = lineFrames)
+            val audio = if (voices.isNullOrEmpty()) null else withContext(Dispatchers.Default) {
+                com.polyform.studio.io.SoundtrackMixer.mix(spec.totalFrames, fps, r.lines.mapNotNull { l -> voices[l.key]?.let { l.startFrame to it } })
+            }
+            _ui.update { it.copy(busy = null) }
+            if (requests.isNotEmpty() && voices.isNullOrEmpty()) aiSay(null, "I couldn't record voices because this phone has no offline text-to-speech voice, so the video will be silent. You can add one in Settings > Accessibility > Text-to-speech output (install voice data for \"Speech Services by Google\").")
+            exportVideo(spec.settings.width, spec.settings.height, useSceneCamera = true, turntable = false, seconds = 0, audio = audio)
+        }
     }
 
     /** Prompt to video: builds a fully animated story scene offline, then renders it to MP4 through the story camera. */
@@ -1048,7 +1149,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app), ViewportInput, 
      * Renders the animation (or a 360° turntable around the current view) frame by frame
      * and encodes it to an MP4 in the phone's Movies/Polyform folder.
      */
-    fun exportVideo(width: Int, height: Int, useSceneCamera: Boolean, turntable: Boolean, seconds: Int) {
+    fun exportVideo(width: Int, height: Int, useSceneCamera: Boolean, turntable: Boolean, seconds: Int, audio: ShortArray? = null) {
         if (videoJob?.isActive == true) return
         stopPlayback()
         if (_ui.value.mode != EditorMode.OBJECT) setMode(EditorMode.OBJECT)
@@ -1078,7 +1179,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app), ViewportInput, 
                     resolver.insert(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
                 } ?: error("Couldn't create the video file")
                 pfd = withContext(Dispatchers.IO) { resolver.openFileDescriptor(uri, "rw") } ?: error("Couldn't open the video file")
-                encoder = withContext(Dispatchers.Default) { com.polyform.studio.io.VideoEncoder(pfd.fileDescriptor, width, height, fps) }
+                encoder = withContext(Dispatchers.Default) { com.polyform.studio.io.VideoEncoder(pfd.fileDescriptor, width, height, fps, if (turntable) null else audio) }
                 val s0 = _scene.value
                 val camObj = s0.byId(s0.activeCameraId)
                 for (i in 0 until total) {

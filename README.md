@@ -30,6 +30,32 @@ Built from the "Android Blender Studio" blueprint, Phase 1 to 6, plus the first 
 - Generative AI models (text-to-3D / image-to-3D through ONNX Runtime). The assistant today maps language to safe editor commands without a model download, as the blueprint's "AI command interpreter" describes.
 - Godot was not embedded: a custom OpenGL ES 3 renderer builds in CI with no extra toolchain, starts instantly and keeps the APK small. See "Architecture".
 
+## AI Cartoon Studio
+
+Type a story on the home screen (or in the editor's AI tab) and the app makes a cartoon video, fully offline:
+
+1. **Plan:** the offline interpreter reads the prompt and writes a scene plan in the [scene JSON contract](docs/scene_schema.md): cast, props, background, shots, camera presets and dialogue.
+2. **Validate:** `CartoonValidator` only lets through installed characters, objects, actions and sane frame ranges.
+3. **Animate:** `CartoonCompiler` builds the original cartoon characters and bakes walking, gestures, expressions, blinking, lip sync and camera cuts.
+4. **Voices:** each line is spoken with the phone's offline text-to-speech (pitch and speed per character), lip sync is re-timed to the real audio.
+5. **Export:** 1280×720, 25 fps H.264 + AAC MP4 in Movies/Polyform.
+
+Then keep chatting to edit: "make the boy walk to the farmer", "close up on the boy", "make the farmer happy", "add a football", "the girl says 'Hello!'", "make it night", "change the background to the beach", "make it 40 seconds", "make the video". Every edit is one undo step.
+
+Built-in library: 9 characters, 10 objects, 5 backgrounds (see `ai/cartoon/CartoonLibrary.kt`).
+
+### Godot 4 stage
+
+The Cartoon Studio screen renders with an embedded **Godot 4.8** engine (`org.godotengine:godot` from Maven Central, compatibility renderer):
+
+- `godot/` is the Godot project. It ships inside the APK as assets, so CI needs no Godot export step.
+- The app compiles the cartoon and writes a render JSON (`studio/GodotSceneWriter.kt`); `godot/scripts/scene_director.gd` builds the characters, props, lights and sky from it, with real-time shadows.
+- `timeline_manager.gd` plays and scrubs the timeline, `camera_manager.gd` switches between the story camera and a free orbit view (drag to orbit, pinch to zoom), `video_recorder.gd` renders every frame at 1280×720 for the MP4.
+- `ai_command_receiver.gd` talks to the app through the `PolyformStudio` plugin (`studio/StudioBridge.kt`): the app sends JSON commands, Godot sends back the frame, play state and recorded pixels.
+- The studio runs in its own process (`:studio`) because Godot can start once per process.
+
+Preview the stage on a desktop with Godot 4.8: `godot --path godot -- --scene=/path/scene.json` (add `--record=/out/dir` to save frames). Running the unit tests with `STAGE_JSON_OUT=/tmp/stage.json` writes a sample scene. CI does the same and uploads the frames as the `godot-stage-preview` artifact.
+
 ## Build with GitHub Actions
 
 Every push to `main`, every pull request and every `v*` tag runs `.github/workflows/android.yml`. It runs the unit tests and builds:
@@ -87,7 +113,8 @@ app/src/main/java/com/polyform/studio/
 ├── core/project     Project storage: projects/<id>/project.json + meshes/*.mesh + textures/ + thumb.png
 ├── render           OpenGL ES 3 PBR renderer, orbit camera, touch handling, off-screen capture
 ├── editor           EditorViewModel (tools, undo/redo, edit mode, sculpt), templates, sculpt brushes
-├── ai               Offline command interpreter working through a fixed set of safe editor actions
+├── ai               Offline command interpreter; ai/cartoon: scene JSON planner, validator, compiler, chat edits
+├── studio           Cartoon Studio screen hosting the Godot 4 stage, its bridge plugin and render JSON writer
 ├── io               GLB / OBJ / STL import and export
 ├── ads              AdMob + UMP consent
 └── ui               Jetpack Compose screens: home, editor and panels, settings
