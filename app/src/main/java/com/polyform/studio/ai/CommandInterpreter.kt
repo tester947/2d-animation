@@ -61,6 +61,7 @@ class CommandInterpreter(private val actions: StudioActions) {
             listOf("capsule", "pill") to PrimitiveType.CAPSULE,
         )
         val SUGGESTIONS = listOf(
+            "A kid walking on the city road, suddenly a bus came", "A robot waving on the beach at sunset",
             "Create a red sports bike", "Add 3 blue metal spheres", "Make it gold", "Make it spin",
             "Build a house", "Sunset lighting", "Move it up 2", "Make it bigger", "Add a spot light", "Duplicate it",
         )

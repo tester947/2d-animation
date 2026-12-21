@@ -66,6 +66,8 @@ fun EditorScreen(projectId: String, onBack: () -> Unit, vm: EditorViewModel = vi
     val scope = rememberCoroutineScope()
     var menuOpen by remember { mutableStateOf(false) }
     var renderSetup by remember { mutableStateOf(false) }
+    var videoSetup by remember { mutableStateOf(false) }
+    val videoResult by vm.videoResult.collectAsStateWithLifecycle()
     var renameProject by remember { mutableStateOf(false) }
     var exportSelectionOnly by remember { mutableStateOf(false) }
     var pendingExport by remember { mutableStateOf<ExportFormat?>(null) }
@@ -132,6 +134,7 @@ fun EditorScreen(projectId: String, onBack: () -> Unit, vm: EditorViewModel = vi
                             if (ui.selectedId != null) MenuItem(Icons.Outlined.Deselect, "Export selection as GLB") { menuOpen = false; startExport(ExportFormat.GLB, true) }
                             HorizontalDivider(color = StudioColors.Stroke)
                             MenuItem(Icons.Outlined.Camera, "Render image") { menuOpen = false; renderSetup = true }
+                            MenuItem(Icons.Outlined.Movie, "Export video (MP4)") { menuOpen = false; videoSetup = true }
                             MenuItem(Icons.Outlined.CenterFocusStrong, "Frame all") { menuOpen = false; vm.frameAll() }
                             MenuItem(Icons.Outlined.Videocam, if (ui.lookThrough) "Exit camera view" else "View through camera") { menuOpen = false; vm.toggleLookThrough() }
                         }
@@ -200,6 +203,10 @@ fun EditorScreen(projectId: String, onBack: () -> Unit, vm: EditorViewModel = vi
                         CircularProgressIndicator(color = StudioColors.Orange, modifier = Modifier.size(24.dp), strokeWidth = 3.dp)
                         Spacer(Modifier.width(14.dp))
                         Text(ui.busy ?: "Opening project…")
+                        if (ui.busy?.startsWith("Making video") == true) {
+                            Spacer(Modifier.width(12.dp))
+                            TextButton(onClick = vm::cancelVideo) { Text("Cancel") }
+                        }
                     }
                 }
             }
@@ -221,6 +228,35 @@ fun EditorScreen(projectId: String, onBack: () -> Unit, vm: EditorViewModel = vi
         renderSetup = false; vm.render(w, h, transparent, useCam)
     }
 
+    if (videoSetup) VideoSetupDialog(
+        hasCamera = scene.activeCameraId != null,
+        hasAnimation = scene.objects.any { it.keyframes.size >= 2 },
+        frames = scene.animation.endFrame + 1, fps = scene.animation.fps,
+        onDismiss = { videoSetup = false },
+    ) { w, h, useCam, turntable, seconds -> videoSetup = false; vm.exportVideo(w, h, useCam, turntable, seconds) }
+
+    videoResult?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { vm.dismissVideo(); activity?.let { AdsManager.maybeShowInterstitial(it) } }, containerColor = StudioColors.Surface,
+            icon = { Icon(Icons.Outlined.Movie, null, tint = StudioColors.Orange) },
+            title = { Text("Video saved") },
+            text = { Text("Your MP4 is in the gallery under Movies/Polyform.") },
+            confirmButton = {
+                Button(onClick = {
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW).apply { setDataAndType(uri, "video/mp4"); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }) }
+                }) { Text("Play") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "video/mp4"; putExtra(Intent.EXTRA_STREAM, uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }, "Share video"))
+                    }) { Text("Share") }
+                    TextButton(onClick = { vm.dismissVideo(); activity?.let { AdsManager.maybeShowInterstitial(it) } }) { Text("Close") }
+                }
+            },
+        )
+    }
+
     renderResult?.let { bmp ->
         RenderResultDialog(bmp, onDismiss = { vm.dismissRender(); activity?.let { AdsManager.maybeShowInterstitial(it) } }, onSave = { share ->
             scope.launch {
@@ -237,21 +273,28 @@ fun EditorScreen(projectId: String, onBack: () -> Unit, vm: EditorViewModel = vi
 private fun Viewport(vm: EditorViewModel) {
     val lifecycleOwner = LocalLifecycleOwner.current
     var view by remember { mutableStateOf<StudioGLView?>(null) }
+    val renderer = remember(vm) { StudioRenderer(vm.camera) { vm.snapshot } }
     AndroidView(
         factory = { ctx ->
-            val renderer = StudioRenderer(vm.camera) { vm.snapshot }
-            vm.renderer = renderer
-            StudioGLView(ctx, renderer, vm).also { v -> view = v; v.currentSnapshot = { vm.snapshot }; v.camera = vm.camera; vm.invalidate = { v.requestRender() } }
+            StudioGLView(ctx, renderer, vm).also { v -> view = v; v.currentSnapshot = { vm.snapshot }; v.camera = vm.camera }
         },
         modifier = Modifier.fillMaxSize(),
     )
+    // Keep the editor linked to this viewport's renderer (re-applied after every recomposition).
+    SideEffect {
+        vm.renderer = renderer
+        view?.let { v -> vm.invalidate = { v.requestRender() } }
+    }
+    DisposableEffect(renderer) {
+        onDispose { if (vm.renderer === renderer) { vm.renderer = null; vm.invalidate = null } }
+    }
     DisposableEffect(lifecycleOwner, view) {
         val v = view
         val obs = LifecycleEventObserver { _, e ->
             when (e) { Lifecycle.Event.ON_RESUME -> v?.onResume(); Lifecycle.Event.ON_PAUSE -> v?.onPause(); else -> Unit }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(obs); if (vm.renderer === v?.renderer) { vm.renderer = null; vm.invalidate = null } }
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 }
 
@@ -355,6 +398,46 @@ private fun RenderSetupDialog(hasCamera: Boolean, onDismiss: () -> Unit, onRende
             }
         },
         confirmButton = { Button(onClick = { val (w, h) = sizes[sel].second; onRender(w, h, transparent, useCam && hasCamera) }) { Text("Render") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun VideoSetupDialog(hasCamera: Boolean, hasAnimation: Boolean, frames: Int, fps: Int, onDismiss: () -> Unit, onExport: (Int, Int, Boolean, Boolean, Int) -> Unit) {
+    val sizes = listOf("HD 1280×720" to (1280 to 720), "Full HD 1920×1080" to (1920 to 1080), "Vertical 720×1280 (Reels/Shorts)" to (720 to 1280), "Square 1080×1080" to (1080 to 1080))
+    var sel by remember { mutableIntStateOf(0) }
+    var useCam by remember { mutableStateOf(hasCamera) }
+    var turntable by remember { mutableStateOf(!hasAnimation) }
+    var seconds by remember { mutableIntStateOf(6) }
+    AlertDialog(
+        onDismissRequest = onDismiss, containerColor = StudioColors.Surface,
+        icon = { Icon(Icons.Outlined.Movie, null, tint = StudioColors.Orange) },
+        title = { Text("Export video") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                sizes.forEachIndexed { i, (label, _) ->
+                    Row(Modifier.fillMaxWidth().clickable { sel = i }, verticalAlignment = Alignment.CenterVertically) { RadioButton(sel == i, { sel = i }); Text(label) }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(turntable, { turntable = it }); Text("360° turntable around the view")
+                }
+                if (turntable) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Length")
+                        listOf(4, 6, 10).forEach { sec -> Pill("${sec}s", seconds == sec, { seconds = sec }) }
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(useCam, { useCam = it }, enabled = hasCamera); Text(if (hasCamera) "Use scene camera" else "Use scene camera (add one first)")
+                    }
+                }
+                Text(
+                    if (turntable) "${seconds * fps} frames at $fps fps." else if (hasAnimation) "$frames frames at $fps fps (${"%.1f".format(frames / fps.toFloat())} s)." else "Nothing is animated yet, so the video would not move. Add keyframes or use the turntable.",
+                    color = StudioColors.TextDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        },
+        confirmButton = { Button(onClick = { val (w, h) = sizes[sel].second; onExport(w, h, useCam && hasCamera && !turntable, turntable, seconds) }) { Text("Export MP4") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

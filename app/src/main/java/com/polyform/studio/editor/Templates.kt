@@ -5,6 +5,7 @@ import com.polyform.studio.core.mesh.Mesh
 import com.polyform.studio.core.mesh.PrimitiveType
 import com.polyform.studio.core.mesh.PrimitiveType.*
 import com.polyform.studio.core.mesh.Primitives
+import com.polyform.studio.core.scene.Keyframe
 import com.polyform.studio.core.scene.MaterialData
 import com.polyform.studio.core.scene.ObjectKind
 import com.polyform.studio.core.scene.SceneObject
@@ -36,6 +37,21 @@ class SceneBuilder {
     fun light(name: String, pos: Vec3, color: Int, intensity: Float, parent: SceneObject? = null) =
         SceneObject(name = name, kind = ObjectKind.POINT_LIGHT, parentId = parent?.id, transform = Transform(pos), lightColor = color, lightIntensity = intensity, lightRange = 6f)
             .also { objects += it }
+
+    private fun idx(o: SceneObject) = objects.indexOfFirst { it.id == o.id }
+    private fun current(o: SceneObject) = objects.getOrNull(idx(o)) ?: o
+    private fun update(o: SceneObject, f: (SceneObject) -> SceneObject) {
+        val i = idx(o); if (i >= 0) objects[i] = f(objects[i])
+    }
+
+    fun reparent(o: SceneObject, parent: SceneObject?) = update(o) { it.copy(parentId = parent?.id) }
+    fun moveTo(o: SceneObject, pos: Vec3) = update(o) { it.copy(transform = it.transform.copy(position = pos)) }
+    fun setKeys(o: SceneObject, keys: List<Keyframe>) = update(o) {
+        it.copy(keyframes = keys.sortedBy { k -> k.frame }, transform = keys.minByOrNull { k -> k.frame }?.transform ?: it.transform)
+    }
+    fun keysOf(o: SceneObject): List<Keyframe> = current(o).keyframes
+    fun positionOf(o: SceneObject): Vec3 = current(o).transform.position
+    fun transformOf(o: SceneObject): Transform = current(o).transform
 }
 
 enum class TemplateKind(val label: String, val keywords: List<String>) {

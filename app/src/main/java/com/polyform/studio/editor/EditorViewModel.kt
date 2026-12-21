@@ -955,8 +955,28 @@ class EditorViewModel(app: Application) : AndroidViewModel(app), ViewportInput, 
 
     fun askAi(text: String) {
         if (text.isBlank()) return
+        if (com.polyform.studio.ai.StoryDirector.looksLikeStory(text)) { makeStoryVideo(text); return }
         val replies = runCatching { interpreter.execute(text) }.getOrElse { listOf("Something went wrong: ${it.message}") }
         _ui.update { it.copy(aiLog = (it.aiLog + AiMessage(true, text) + replies.map { r -> AiMessage(false, r) }).takeLast(60)) }
+    }
+
+    /** Prompt to video: builds a fully animated story scene offline, then renders it to MP4 through the story camera. */
+    fun makeStoryVideo(text: String, export: Boolean = true) {
+        val r = runCatching { com.polyform.studio.ai.StoryDirector.direct(text, _scene.value.animation.fps.coerceIn(12, 60)) }.getOrElse {
+            _ui.update { s -> s.copy(aiLog = (s.aiLog + AiMessage(true, text) + AiMessage(false, "I couldn't build that scene: ${it.message}")).takeLast(60)) }
+            return
+        }
+        stopPlayback()
+        if (_ui.value.mode != EditorMode.OBJECT) setMode(EditorMode.OBJECT)
+        pushUndo()
+        meshes.clear(); meshes.putAll(r.meshes)
+        _scene.value = Scene(objects = r.objects, environment = r.environment, animation = r.animation, activeCameraId = r.cameraId)
+        clearEditSelection()
+        _ui.update { it.copy(selectedId = null, frame = 0, lookThrough = true) }
+        rebuild()
+        val tail = if (export) " I'm now rendering it to an MP4 video. It will be saved in Movies/Polyform." else ""
+        _ui.update { s -> s.copy(aiLog = (s.aiLog + AiMessage(true, text) + AiMessage(false, r.summary + tail)).takeLast(60)) }
+        if (export) exportVideo(1280, 720, useSceneCamera = true, turntable = false, seconds = 0)
     }
 
     // ---------------------------------------------------------------- camera helpers
@@ -1009,9 +1029,104 @@ class EditorViewModel(app: Application) : AndroidViewModel(app), ViewportInput, 
 
     // ---------------------------------------------------------------- import / export / render
 
-    private suspend fun capture(w: Int, h: Int, includeHelpers: Boolean, sceneCamera: Pair<FloatArray, Float>?, transparent: Boolean): Bitmap? {
-        val r = renderer ?: return null
-        return suspendCancellableCoroutine { cont -> r.requestCapture(CaptureRequest(w, h, includeHelpers, sceneCamera, transparent) { bmp -> if (cont.isActive) cont.resume(bmp) }); invalidate?.invoke() }
+    private suspend fun capture(w: Int, h: Int, includeHelpers: Boolean, sceneCamera: Pair<FloatArray, Float>?, transparent: Boolean, supersample: Boolean = true): Bitmap? {
+        val r = renderer ?: run { android.util.Log.e("Polyform", "capture: no renderer"); return null }
+        return suspendCancellableCoroutine { cont -> r.requestCapture(CaptureRequest(w, h, includeHelpers, sceneCamera, transparent, { bmp -> if (bmp == null) android.util.Log.e("Polyform", "capture: null bitmap"); if (cont.isActive) cont.resume(bmp) }, supersample)); invalidate?.invoke() }
+    }
+
+    // ---------------------------------------------------------------- video
+
+    private val _videoResult = MutableStateFlow<Uri?>(null)
+    val videoResult: StateFlow<Uri?> = _videoResult
+    @Volatile private var videoCancelled = false
+    private var videoJob: Job? = null
+
+    fun cancelVideo() { videoCancelled = true }
+    fun dismissVideo() { _videoResult.value = null }
+
+    /**
+     * Renders the animation (or a 360° turntable around the current view) frame by frame
+     * and encodes it to an MP4 in the phone's Movies/Polyform folder.
+     */
+    fun exportVideo(width: Int, height: Int, useSceneCamera: Boolean, turntable: Boolean, seconds: Int) {
+        if (videoJob?.isActive == true) return
+        stopPlayback()
+        if (_ui.value.mode != EditorMode.OBJECT) setMode(EditorMode.OBJECT)
+        val anim = _scene.value.animation
+        val fps = anim.fps.coerceIn(12, 60)
+        val total = if (turntable) (seconds * fps).coerceAtLeast(fps) else anim.endFrame + 1
+        val startFrame = _ui.value.frame
+        val baseYaw = camera.yaw
+        val wasLookThrough = _ui.value.lookThrough
+        videoCancelled = false
+        videoJob = viewModelScope.launch {
+            val app = getApplication<Application>()
+            val resolver = app.contentResolver
+            val name = "${_ui.value.projectName.replace(Regex("[^A-Za-z0-9_-]+"), "_").ifBlank { "animation" }}_${System.currentTimeMillis()}.mp4"
+            var uri: Uri? = null
+            var encoder: com.polyform.studio.io.VideoEncoder? = null
+            var pfd: android.os.ParcelFileDescriptor? = null
+            var ok = false
+            try {
+                uri = withContext(Dispatchers.IO) {
+                    val values = android.content.ContentValues().apply {
+                        put(android.provider.MediaStore.Video.Media.DISPLAY_NAME, name)
+                        put(android.provider.MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                        put(android.provider.MediaStore.Video.Media.RELATIVE_PATH, android.os.Environment.DIRECTORY_MOVIES + "/Polyform")
+                        put(android.provider.MediaStore.Video.Media.IS_PENDING, 1)
+                    }
+                    resolver.insert(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                } ?: error("Couldn't create the video file")
+                pfd = withContext(Dispatchers.IO) { resolver.openFileDescriptor(uri, "rw") } ?: error("Couldn't open the video file")
+                encoder = withContext(Dispatchers.Default) { com.polyform.studio.io.VideoEncoder(pfd.fileDescriptor, width, height, fps) }
+                val s0 = _scene.value
+                val camObj = s0.byId(s0.activeCameraId)
+                for (i in 0 until total) {
+                    if (videoCancelled) break
+                    _ui.update { it.copy(busy = "Making video… frame ${i + 1} of $total") }
+                    val frame = if (turntable) (if (anim.endFrame > 0) i % (anim.endFrame + 1) else 0) else i
+                    _ui.update { it.copy(frame = frame) }
+                    val sceneCam: Pair<FloatArray, Float>? = when {
+                        turntable -> {
+                            camera.yaw = baseYaw + 360f * i / total
+                            Mat4.invert(Mat4.lookAt(camera.eye(), camera.target, Vec3(0f, 1f, 0f))) to camera.fov
+                        }
+                        useSceneCamera && camObj != null -> null // resolved after rebuild below
+                        else -> null
+                    }
+                    _ui.update { it.copy(lookThrough = false) }
+                    rebuild()
+                    val cam = sceneCam ?: if (useSceneCamera && camObj != null)
+                        SceneMath.worldMatrices(_scene.value, frame.toFloat())[camObj.id]?.let { stripScale(it) to camObj.fov } else null
+                    val bmp = kotlinx.coroutines.withTimeoutOrNull(30_000) {
+                        capture(width, height, includeHelpers = false, sceneCamera = cam ?: (Mat4.invert(camera.view()) to camera.fov), transparent = false, supersample = width <= 1280)
+                    } ?: error("Rendering stopped responding")
+                    withContext(Dispatchers.Default) { encoder.addFrame(bmp) }
+                    bmp.recycle()
+                }
+                if (!videoCancelled) {
+                    withContext(Dispatchers.Default) { encoder.finish() }
+                    encoder = null
+                    withContext(Dispatchers.IO) {
+                        pfd.close(); pfd = null
+                        val values = android.content.ContentValues().apply { put(android.provider.MediaStore.Video.Media.IS_PENDING, 0) }
+                        resolver.update(uri, values, null, null)
+                    }
+                    ok = true
+                }
+            } catch (t: Throwable) {
+                android.util.Log.e("Polyform", "Video export failed", t)
+                toast("Video export failed: ${t.message}")
+            } finally {
+                encoder?.release()
+                runCatching { pfd?.close() }
+                if (!ok) uri?.let { u -> withContext(Dispatchers.IO) { runCatching { resolver.delete(u, null, null) } } }
+                camera.yaw = baseYaw
+                _ui.update { it.copy(busy = null, frame = startFrame, lookThrough = wasLookThrough) }
+                rebuild()
+            }
+            if (ok) _videoResult.value = uri else if (videoCancelled) toast("Video export cancelled")
+        }
     }
 
     fun render(width: Int, height: Int, transparent: Boolean, useSceneCamera: Boolean) {
