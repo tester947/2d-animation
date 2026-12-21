@@ -65,7 +65,33 @@ jobs:
           fi
 
       - name: Unit tests
+        env:
+          # The scene writer test also saves a sample cartoon for the Godot check below.
+          STAGE_JSON_OUT: ${{ runner.temp }}/stage.json
         run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Check the Godot stage (Godot 4.8, renders preview frames)
+        env:
+          GODOT_VERSION: '4.8'
+        run: |
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri > /dev/null
+          curl -fsSL -o "$RUNNER_TEMP/godot.zip" "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
+          G="$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64"
+          "$G" --headless --path godot --import 2>&1 | tee "$RUNNER_TEMP/godot-import.log"
+          xvfb-run -a -s "-screen 0 1280x720x24" "$G" --path godot --rendering-driver opengl3 --audio-driver Dummy \
+            -- --scene="$RUNNER_TEMP/stage.json" --record="$PWD/stage-preview" --size=640x360 --frames=0,150,300,450,600,749 2>&1 | tee "$RUNNER_TEMP/godot-run.log"
+          if grep -qE "SCRIPT ERROR|Parse Error" "$RUNNER_TEMP/godot-import.log" "$RUNNER_TEMP/godot-run.log"; then
+            echo "::error::The Godot stage scripts have errors"; exit 1
+          fi
+          n=$(ls stage-preview/*.png 2>/dev/null | wc -l)
+          echo "Rendered $n preview frames"
+          [ "$n" -ge 6 ] || { echo "::error::The Godot stage did not render the sample cartoon"; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: godot-stage-preview
+          path: stage-preview/*.png
 
       - name: Build debug APK, release APK and release bundle
         run: ./gradlew assembleDebug assembleRelease bundleRelease --stacktrace

@@ -51,5 +51,15 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Cartoon Studio runs the Godot 4 engine in its own process, so leaving the studio
+             always shuts the engine down cleanly. -->
+        <activity
+            android:name=".studio.CartoonStudioActivity"
+            android:exported="false"
+            android:process=":studio"
+            android:theme="@style/Theme.Polyform.Studio"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|smallestScreenSize|density|uiMode|locale|layoutDirection"
+            android:windowSoftInputMode="adjustResize" />
     </application>
 </manifest>

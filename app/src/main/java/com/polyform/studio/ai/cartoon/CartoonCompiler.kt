@@ -377,7 +377,7 @@ object CartoonCompiler {
                 val dir = (op - tp).let { Vec3(it.x, 0f, it.z) }.let { if (it.length() < 0.05f) Vec3(0f, 0f, 1f) else it.normalized() }
                 val side = Vec3(-dir.z, 0f, dir.x).let { if (it.z < 0f) it * -1f else it }
                 val aim = tp + Vec3(0f, tdef.eyeHeight * 0.95f, 0f)
-                val eye = op + dir * (0.9f * push) + side * 0.55f + Vec3(0f, max(odef.eyeHeight, tdef.eyeHeight) + 0.12f, 0f)
+                val eye = op + dir * (1.7f * push) + side * 0.8f + Vec3(0f, max(odef.eyeHeight, tdef.eyeHeight) + 0.3f, 0f)
                 eye to aim
             }
             "two_shot" -> {

@@ -109,6 +109,27 @@ class VideoEncoder(
         val src = if (bmp.width != width || bmp.height != height) Bitmap.createScaledBitmap(bmp, width, height, true) else bmp
         src.getPixels(argb, 0, width, 0, 0, width, height)
         if (src !== bmp) src.recycle()
+        encodeArgb()
+    }
+
+    /** Adds a frame of tightly packed RGBA bytes (as the Godot stage sends them). */
+    fun addFrameRgba(rgba: ByteArray, w: Int, h: Int) {
+        if (w == width && h == height && rgba.size >= w * h * 4) {
+            var j = 0
+            for (i in 0 until w * h) {
+                argb[i] = (0xFF shl 24) or ((rgba[j].toInt() and 0xFF) shl 16) or ((rgba[j + 1].toInt() and 0xFF) shl 8) or (rgba[j + 2].toInt() and 0xFF)
+                j += 4
+            }
+            encodeArgb()
+        } else {
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            bmp.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(rgba))
+            addFrame(bmp)
+            bmp.recycle()
+        }
+    }
+
+    private fun encodeArgb() {
         var idx: Int
         do { idx = codec.dequeueInputBuffer(10_000); if (idx < 0) drain(false) } while (idx < 0)
         val image = codec.getInputImage(idx) ?: error("Encoder gave no input image")

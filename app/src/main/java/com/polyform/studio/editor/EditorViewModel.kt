@@ -105,6 +105,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app), ViewportInput, 
 
     // ---------------------------------------------------------------- lifecycle
 
+    val currentProjectId: String? get() = meta?.id
+
     fun open(projectId: String) {
         if (meta?.id == projectId) return
         viewModelScope.launch {

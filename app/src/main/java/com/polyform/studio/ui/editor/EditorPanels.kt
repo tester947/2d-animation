@@ -449,6 +449,12 @@ private fun AiPanel(ui: EditorUi, vm: EditorViewModel, maxH: Dp) {
             }
         }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
+            if (cartoon != null) item {
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                Pill("Open in Godot Cartoon Studio", true, {
+                    vm.save(quiet = true) { vm.currentProjectId?.let { ctx.startActivity(com.polyform.studio.studio.CartoonStudioActivity.intent(ctx, it)) } }
+                }, color = StudioColors.Purple)
+            }
             if (cartoon != null) item { Pill(if (showAssets) "Hide assets" else "Assets", showAssets, { showAssets = !showAssets }) }
             items(suggestions) { s -> Pill(s, false, { vm.askAi(s) }) }
         }

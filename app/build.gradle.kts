@@ -44,7 +44,13 @@ android {
         buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"$admobInterstitialId\"")
         buildConfigField("String", "PRIVACY_POLICY_URL", "\"${cfg("PRIVACY_POLICY_URL")}\"")
         vectorDrawables.useSupportLibrary = true
+        // The Godot engine is a native library per CPU type (about 23 MB each, compressed).
+        // Phones need arm64-v8a and armeabi-v7a; pass -Pabis=x86_64 for an emulator build.
+        ndk { abiFilters += (project.findProperty("abis") as String? ?: "arm64-v8a,armeabi-v7a").split(",").map { it.trim() } }
     }
+
+    // The Godot 4 stage project (godot/) ships as the app's assets; Godot reads it as res://.
+    sourceSets["main"].assets.srcDir(rootProject.file("godot"))
 
     signingConfigs {
         if (hasReleaseSigning) {
@@ -81,7 +87,10 @@ android {
         compose = true
         buildConfig = true
     }
-    packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+    packaging {
+        resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        jniLibs.useLegacyPackaging = true // keep the Godot engine compressed inside the APK
+    }
     testOptions { unitTests.isReturnDefaultValues = true }
 }
 
@@ -90,6 +99,9 @@ dependencies {
     implementation(composeBom)
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.fragment:fragment-ktx:1.8.6")
+    // Godot 4 engine as an Android library (renders the Cartoon Studio stage).
+    implementation("org.godotengine:godot:4.8.0.stable")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")

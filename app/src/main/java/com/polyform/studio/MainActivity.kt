@@ -30,7 +30,7 @@ class MainActivity : ComponentActivity() {
                     composable("home") {
                         HomeScreen(
                             onOpen = { id -> nav.navigate("editor/$id") },
-                            onCartoon = { id, prompt -> nav.navigate("editor/$id?prompt=${android.net.Uri.encode(prompt)}") },
+                            onCartoon = { id, prompt -> startActivity(com.polyform.studio.studio.CartoonStudioActivity.intent(this@MainActivity, id, prompt)) },
                             onSettings = { nav.navigate("settings") },
                         )
                     }
