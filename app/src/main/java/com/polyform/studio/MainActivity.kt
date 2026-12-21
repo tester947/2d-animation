@@ -28,10 +28,17 @@ class MainActivity : ComponentActivity() {
                 val nav = rememberNavController()
                 NavHost(navController = nav, startDestination = "home") {
                     composable("home") {
-                        HomeScreen(onOpen = { id -> nav.navigate("editor/$id") }, onSettings = { nav.navigate("settings") })
+                        HomeScreen(
+                            onOpen = { id -> nav.navigate("editor/$id") },
+                            onCartoon = { id, prompt -> nav.navigate("editor/$id?prompt=${android.net.Uri.encode(prompt)}") },
+                            onSettings = { nav.navigate("settings") },
+                        )
                     }
-                    composable("editor/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
-                        EditorScreen(projectId = entry.arguments?.getString("id")!!, onBack = { nav.popBackStack() })
+                    composable(
+                        "editor/{id}?prompt={prompt}",
+                        arguments = listOf(navArgument("id") { type = NavType.StringType }, navArgument("prompt") { type = NavType.StringType; nullable = true; defaultValue = null }),
+                    ) { entry ->
+                        EditorScreen(projectId = entry.arguments?.getString("id")!!, initialPrompt = entry.arguments?.getString("prompt"), onBack = { nav.popBackStack() })
                     }
                     composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }) }
                 }

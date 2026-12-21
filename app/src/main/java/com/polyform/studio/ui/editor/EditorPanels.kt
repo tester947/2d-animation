@@ -437,13 +437,33 @@ private fun AiPanel(ui: EditorUi, vm: EditorViewModel, maxH: Dp) {
                 }
             }
         }
+        val scene by vm.scene.collectAsState()
+        val cartoon = remember(scene.cartoon) { scene.cartoon?.let { runCatching { com.polyform.studio.ai.cartoon.CartoonScene.fromJson(it) }.getOrNull() } }
+        var showAssets by remember { mutableStateOf(false) }
+        val suggestions = remember(cartoon) {
+            if (cartoon == null) listOf("A farmer shows a boy a tomato and the boy asks how tomatoes grow", "A girl and her grandma talk in the park") + CommandInterpreter.SUGGESTIONS
+            else {
+                val names = cartoon.assets.characters.mapNotNull { com.polyform.studio.ai.cartoon.CartoonLibrary.character(it)?.name?.lowercase() }
+                val a = names.getOrElse(0) { "boy" }; val b = names.getOrElse(1) { a }
+                listOf("Make the video", "Make the $b walk to the $a", "Close up on the $b", "Make the $a happy", "The $b says \"Thank you!\"", "Make the $b dance", "Make it night", "Change the background to the park", "Make it 20 seconds")
+            }
+        }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
-            items(CommandInterpreter.SUGGESTIONS) { s -> Pill(s, false, { vm.askAi(s) }) }
+            if (cartoon != null) item { Pill(if (showAssets) "Hide assets" else "Assets", showAssets, { showAssets = !showAssets }) }
+            items(suggestions) { s -> Pill(s, false, { vm.askAi(s) }) }
+        }
+        if (cartoon != null && showAssets) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+                val lib = com.polyform.studio.ai.cartoon.CartoonLibrary
+                items(lib.characters.filter { it.id !in cartoon.assets.characters }) { c -> Pill("+ ${c.name}", false, { vm.askAi("add a ${c.name.lowercase()}") }) }
+                items(lib.objects.filter { it.id !in cartoon.assets.objects }) { o -> Pill("+ ${o.info.name}", false, { vm.askAi("add a ${o.info.tags.first()}") }) }
+                items(lib.environments.filter { it.id != cartoon.assets.environment }) { e -> Pill(e.info.name, false, { vm.askAi("change the background to the ${e.info.tags.first()}") }) }
+            }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = text, onValueChange = { text = it }, modifier = Modifier.weight(1f), singleLine = true,
-                placeholder = { Text("Describe what to make…") },
+                placeholder = { Text("Describe a scene or a change…") },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { vm.askAi(text); text = "" }),
                 shape = RoundedCornerShape(16.dp),

@@ -77,6 +77,8 @@ data class Scene(
     val environment: Environment = Environment(),
     val animation: AnimationSettings = AnimationSettings(),
     val activeCameraId: String? = null,
+    /** Scene plan JSON (schema 1.0) when this project is an AI cartoon; edits regenerate from it. */
+    val cartoon: String? = null,
 ) {
     fun byId(id: String?) = objects.firstOrNull { it.id == id }
     fun children(id: String) = objects.filter { it.parentId == id }

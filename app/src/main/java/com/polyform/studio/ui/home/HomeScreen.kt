@@ -51,7 +51,7 @@ private val templateColors = listOf(StudioColors.Orange, StudioColors.Purple, St
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(onOpen: (String) -> Unit, onSettings: () -> Unit, vm: HomeViewModel = viewModel()) {
+fun HomeScreen(onOpen: (String) -> Unit, onSettings: () -> Unit, onCartoon: (String, String) -> Unit = { id, _ -> onOpen(id) }, vm: HomeViewModel = viewModel()) {
     val projects by vm.projects.collectAsStateWithLifecycle()
     var newDialog by remember { mutableStateOf<StartTemplate?>(null) }
     var menuFor by remember { mutableStateOf<ProjectMeta?>(null) }
@@ -78,6 +78,9 @@ fun HomeScreen(onOpen: (String) -> Unit, onSettings: () -> Unit, vm: HomeViewMod
                     }
                     IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, "Settings") }
                 }
+            }
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                CartoonCard { prompt -> vm.create(StartTemplate.BLANK, "Untitled cartoon ${projects.size + 1}") { id -> onCartoon(id, prompt) } }
             }
             item(span = { GridItemSpan(maxLineSpan) }) { HeroCard { newDialog = StartTemplate.CUBE } }
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -159,6 +162,42 @@ fun HomeScreen(onOpen: (String) -> Unit, onSettings: () -> Unit, vm: HomeViewMod
 private fun SheetItem(icon: ImageVector, label: String, tint: Color = StudioColors.Text, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = tint); Spacer(Modifier.width(16.dp)); Text(label, color = tint)
+    }
+}
+
+private val CARTOON_EXAMPLES = listOf(
+    "A farmer and a small boy are talking in a village. The farmer shows the boy a tomato. The boy smiles and asks how tomatoes grow.",
+    "A girl and her grandma are in the park. The girl gives grandma a flower pot. Grandma laughs.",
+    "The teacher says \"Today we learn about apples\" and the boy asks why apples are red.",
+    "A robot and a boy dance on the beach at sunset.",
+)
+
+@Composable
+private fun CartoonCard(onCreate: (String) -> Unit) {
+    var prompt by remember { mutableStateOf("") }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+            .background(Brush.linearGradient(listOf(Color(0xFF3B1F78), Color(0xFF241A4A), Color(0xFF1A1D2B))))
+            .border(1.dp, Color(0x557C5CFF), RoundedCornerShape(24.dp)).padding(20.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.AutoAwesome, null, tint = Color(0xFFB9A6FF))
+            Spacer(Modifier.width(8.dp))
+            Text("AI Cartoon Studio", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        }
+        Text("Describe a story. The AI picks the characters, objects and place, animates them, adds voices and makes an MP4. Works offline.",
+            color = StudioColors.TextDim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp, bottom = 12.dp))
+        OutlinedTextField(
+            value = prompt, onValueChange = { prompt = it }, modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 5,
+            placeholder = { Text("A farmer shows a boy a tomato…") }, shape = RoundedCornerShape(16.dp),
+        )
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 10.dp)) {
+            items(CARTOON_EXAMPLES) { ex ->
+                Text(ex, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.widthIn(max = 220.dp).clip(RoundedCornerShape(50)).background(Color(0x337C5CFF)).clickable { prompt = ex }.padding(horizontal = 12.dp, vertical = 7.dp))
+            }
+        }
+        GradientButton("Create cartoon video", Icons.Outlined.Movie, { if (prompt.isNotBlank()) onCreate(prompt.trim()) })
     }
 }
 

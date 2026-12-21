@@ -30,6 +30,20 @@ Built from the "Android Blender Studio" blueprint, Phase 1 to 6, plus the first 
 - Generative AI models (text-to-3D / image-to-3D through ONNX Runtime). The assistant today maps language to safe editor commands without a model download, as the blueprint's "AI command interpreter" describes.
 - Godot was not embedded: a custom OpenGL ES 3 renderer builds in CI with no extra toolchain, starts instantly and keeps the APK small. See "Architecture".
 
+## AI Cartoon Studio
+
+Type a story on the home screen (or in the editor's AI tab) and the app makes a cartoon video, fully offline:
+
+1. **Plan:** the offline interpreter reads the prompt and writes a scene plan in the [scene JSON contract](docs/scene_schema.md): cast, props, background, shots, camera presets and dialogue.
+2. **Validate:** `CartoonValidator` only lets through installed characters, objects, actions and sane frame ranges.
+3. **Animate:** `CartoonCompiler` builds the original cartoon characters and bakes walking, gestures, expressions, blinking, lip sync and camera cuts.
+4. **Voices:** each line is spoken with the phone's offline text-to-speech (pitch and speed per character), lip sync is re-timed to the real audio.
+5. **Export:** 1280×720, 25 fps H.264 + AAC MP4 in Movies/Polyform.
+
+Then keep chatting to edit: "make the boy walk to the farmer", "close up on the boy", "make the farmer happy", "add a football", "the girl says 'Hello!'", "make it night", "change the background to the beach", "make it 40 seconds", "make the video". Every edit is one undo step.
+
+Built-in library: 9 characters, 10 objects, 5 backgrounds (see `ai/cartoon/CartoonLibrary.kt`).
+
 ## Build with GitHub Actions
 
 Every push to `main`, every pull request and every `v*` tag runs `.github/workflows/android.yml`. It runs the unit tests and builds:
